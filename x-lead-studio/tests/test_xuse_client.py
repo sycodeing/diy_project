@@ -26,6 +26,7 @@ def _install_fake_mcp(monkeypatch, session):
 
 def test_direct_browser_probe_uses_fallback_after_primary_failure(monkeypatch):
     visited = []
+    closed = []
 
     class FakePage:
         def __init__(self):
@@ -52,10 +53,11 @@ def test_direct_browser_probe_uses_fallback_after_primary_failure(monkeypatch):
             return FakeContext()
 
         async def close(self):
-            return None
+            closed.append(True)
 
     class FakeChromium:
-        async def launch(self, **_kwargs):
+        async def launch(self, **kwargs):
+            assert kwargs["headless"] is True
             return FakeBrowser()
 
     class FakePlaywright:
@@ -75,6 +77,39 @@ def test_direct_browser_probe_uses_fallback_after_primary_failure(monkeypatch):
 
     assert result == NetworkProbeResult(True, egress_ip="203.0.113.10")
     assert visited == ["https://primary.example.test/ip", "https://api64.ipify.org?format=json"]
+    assert closed == [True]
+
+
+def test_background_browser_probe_closes_browser_after_context_failure(monkeypatch):
+    closed = []
+
+    class FakeBrowser:
+        async def new_context(self):
+            raise RuntimeError("context unavailable")
+
+        async def close(self):
+            closed.append(True)
+
+    class FakeChromium:
+        async def launch(self, **kwargs):
+            assert kwargs["headless"] is True
+            return FakeBrowser()
+
+    class FakeManager:
+        async def __aenter__(self):
+            return types.SimpleNamespace(chromium=FakeChromium())
+
+        async def __aexit__(self, *_args):
+            return None
+
+    import patchright.async_api
+
+    monkeypatch.setattr(patchright.async_api, "async_playwright", lambda: FakeManager())
+    result = asyncio.run(xuse_client.probe_direct_egress("https://primary.example.test/ip"))
+
+    assert result.ok is False
+    assert result.error_code == "browser_probe_failed"
+    assert closed == [True]
 
 
 def test_configured_accounts_require_active_local_cookie_file(tmp_path):

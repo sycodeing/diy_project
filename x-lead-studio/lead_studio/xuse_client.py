@@ -204,12 +204,14 @@ def _extract_ip(value: Any) -> str | None:
 
 
 async def probe_direct_egress(ip_check_url: str) -> NetworkProbeResult:
-    """Probe the real browser route without loading cookies or visiting X."""
+    """Probe the browser route in the background, without cookies or X navigation."""
     try:
         from patchright.async_api import async_playwright
 
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch(headless=False)
+            # Periodic worker heartbeats must not open desktop windows.
+            # Explicit account inspection below still uses a visible browser.
+            browser = await playwright.chromium.launch(headless=True)
             try:
                 context = await browser.new_context()
                 urls = list(dict.fromkeys((ip_check_url, *IP_CHECK_FALLBACK_URLS)))
